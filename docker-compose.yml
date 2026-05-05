@@ -1,0 +1,70 @@
+version: "3.9"
+
+services:
+  # ── MongoDB ─────────────────────────────────────────────────────────
+  mongo:
+    image: mongo:7
+    container_name: sas_mongo
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    ports:
+      - "27017:27017"
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── FastAPI Backend ─────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: sas_backend
+    restart: unless-stopped
+    environment:
+      - MONGODB_URL=mongodb://mongo:27017
+      - DB_NAME=smart_attendance
+      - HIGH_CONF=0.75
+      - LOW_CONF=0.50
+      - MARGIN_THRESH=0.06
+      - MIN_FACE_SIZE=2500
+      - BLUR_THRESH=80.0
+      - FRAME_SAMPLE_INTERVAL=2.5
+      - CLASS_SIZE=50
+      - UPLOAD_DIR=/app/uploads
+      - FACES_DIR=/app/faces
+    volumes:
+      - sas_uploads:/app/uploads
+      - sas_faces:/app/faces
+      - sas_faiss:/app/faiss_store
+    ports:
+      - "8000:8000"
+    depends_on:
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  # ── React Frontend ──────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: sas_frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  mongo_data:
+  sas_uploads:
+  sas_faces:
+  sas_faiss:

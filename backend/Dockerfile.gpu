@@ -1,0 +1,41 @@
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
+
+# python3-pip is the correct package on Ubuntu 22.04 (python3.11-pip does not exist)
+# build-essential provides gcc required to compile insightface's Cython extensions
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3.11 python3.11-dev python3-pip \
+    build-essential unzip \
+    libgl1-mesa-glx libglib2.0-0 libsm6 libxrender1 libxext6 libgomp1 curl \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN ln -sf python3.11 /usr/bin/python3 && \
+    ln -sf python3.11 /usr/bin/python && \
+    ln -sf pip3 /usr/bin/pip
+
+WORKDIR /app
+COPY requirements.txt .
+
+# Install FAISS GPU edition for CUDA 12
+RUN pip install --no-cache-dir faiss-gpu-cu12
+
+# Install everything except faiss-cpu and onnxruntime (gpu variant installed below)
+RUN grep -v -E "faiss-cpu|onnxruntime==" requirements.txt | pip install --no-cache-dir -r /dev/stdin
+
+# onnxruntime-gpu 1.19.x supports CUDA 12.x and 13.x (driver 595+)
+RUN pip install --no-cache-dir onnxruntime-gpu==1.19.2
+
+# Download InsightFace buffalo_l models directly with curl — no Python/onnxruntime involved
+# onnxruntime-gpu crashes in BuildKit sandbox (no CUDA driver) even in CPU mode
+RUN mkdir -p /root/.insightface/models && \
+    curl -L "https://github.com/deepinsight/insightface/releases/download/v0.7/buffalo_l.zip" \
+         -o /tmp/buffalo_l.zip && \
+    unzip /tmp/buffalo_l.zip -d /root/.insightface/models/buffalo_l && \
+    rm /tmp/buffalo_l.zip && \
+    echo "Models downloaded:" && \
+    ls /root/.insightface/models/buffalo_l
+
+COPY . .
+RUN mkdir -p uploads/media uploads/students faces faiss_store
+
+EXPOSE 8000
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
